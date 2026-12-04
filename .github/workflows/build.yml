@@ -4,7 +4,7 @@ on: workflow_dispatch
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -18,20 +18,30 @@ jobs:
         uses: actions/cache@v4
         with:
           path: tdout
-          key: tdlib-official-v2
+          key: tdlib-official-arm64-v1
+
+      - name: Free disk space and add swap
+        if: steps.tdcache.outputs.cache-hit != 'true'
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL
+          sudo fallocate -l 8G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
+          free -h; df -h /
 
       - name: Build TDLib from official source
         if: steps.tdcache.outputs.cache-hit != 'true'
+        env:
+          CMAKE_BUILD_PARALLEL_LEVEL: 2
         run: |
           sudo apt-get update && sudo apt-get install -y gperf php-cli cmake ninja-build
           git clone --depth 1 https://github.com/tdlib/td
           cd td/example/android
           NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
           NDKV=$(basename "$NDK")
-          echo "NDK version: $NDKV"
-          ./build-openssl.sh "$ANDROID_HOME" "$NDKV" "$PWD/openssl" openssl-3.4.0 > openssl.log 2>&1 || { echo "=== OPENSSL FAILED ==="; sed -n 1,25p build-openssl.sh; tail -30 openssl.log; exit 1; }
+          sed -i -E 's/for ABI in [^;]*;/for ABI in arm64-v8a ;/' build-openssl.sh build-tdlib.sh
+          grep -n "for ABI" build-openssl.sh build-tdlib.sh
+          ./build-openssl.sh "$ANDROID_HOME" "$NDKV" "$PWD/openssl" openssl-3.4.0 > openssl.log 2>&1 || { echo "=== OPENSSL FAILED ==="; tail -30 openssl.log; exit 1; }
           ls openssl
-          ./build-tdlib.sh "$ANDROID_HOME" "$NDKV" "$PWD/openssl" c++_static Java 21 > tdlib.log 2>&1 || { echo "=== TDLIB FAILED ==="; sed -n 1,25p build-tdlib.sh; tail -40 tdlib.log; exit 1; }
+          ./build-tdlib.sh "$ANDROID_HOME" "$NDKV" "$PWD/openssl" c++_static Java 21 > tdlib.log 2>&1 || { echo "=== TDLIB FAILED ==="; tail -40 tdlib.log; exit 1; }
           cd "$GITHUB_WORKSPACE"
           mkdir -p tdout/jniLibs tdout/java/org/drinkless/tdlib
           for so in $(find td -name libtdjni.so); do
