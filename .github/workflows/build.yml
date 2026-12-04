@@ -17,8 +17,8 @@ jobs:
         id: tdcache
         uses: actions/cache@v4
         with:
-          path: tdlib.aar
-          key: tdlib-official-v1
+          path: tdout
+          key: tdlib-official-v2
 
       - name: Build TDLib from official source
         if: steps.tdcache.outputs.cache-hit != 'true'
@@ -27,21 +27,28 @@ jobs:
           git clone --depth 1 https://github.com/tdlib/td
           cd td/example/android
           NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
-          if ! bash -x ./build-openssl.sh "$ANDROID_HOME" "$NDK" "$PWD/openssl" c++_static 21 > openssl.log 2>&1; then
-            echo "===== OPENSSL FAILED ====="
-            grep -n -i "curl\|wget\|openssl.org\|github.com\|VERSION=" build-openssl.sh | head -20
-            echo "===== LAST LINES ====="
-            tail -25 openssl.log
-            exit 1
-          fi
+          NDKV=$(basename "$NDK")
+          echo "NDK version: $NDKV"
+          ./build-openssl.sh "$ANDROID_HOME" "$NDKV" "$PWD/openssl" openssl-3.4.0 > openssl.log 2>&1 || { echo "=== OPENSSL FAILED ==="; sed -n 1,25p build-openssl.sh; tail -30 openssl.log; exit 1; }
           ls openssl
-          bash -x ./build-tdlib.sh "$ANDROID_HOME" "$NDK" "$PWD/openssl" c++_static Java 21 > tdlib.log 2>&1 || { tail -40 tdlib.log; exit 1; }
-          find . -name "tdlib*.aar"
-          cp "$(find . -name 'tdlib*.aar' | head -1)" "$GITHUB_WORKSPACE/tdlib.aar"
+          ./build-tdlib.sh "$ANDROID_HOME" "$NDKV" "$PWD/openssl" c++_static Java 21 > tdlib.log 2>&1 || { echo "=== TDLIB FAILED ==="; sed -n 1,25p build-tdlib.sh; tail -40 tdlib.log; exit 1; }
+          cd "$GITHUB_WORKSPACE"
+          mkdir -p tdout/jniLibs tdout/java/org/drinkless/tdlib
+          for so in $(find td -name libtdjni.so); do
+            abi=$(basename "$(dirname "$so")")
+            mkdir -p "tdout/jniLibs/$abi"
+            cp "$so" "tdout/jniLibs/$abi/"
+          done
+          cp "$(find td -name TdApi.java | head -1)" tdout/java/org/drinkless/tdlib/
+          cp "$(find td -name Client.java | head -1)" tdout/java/org/drinkless/tdlib/
+          find tdout -type f
 
       - name: Add TDLib and your Telegram keys
         run: |
-          cp tdlib.aar vazha/app/libs/tdlib.aar
+          mkdir -p vazha/app/src/main/jniLibs vazha/app/src/main/java
+          cp -r tdout/jniLibs/* vazha/app/src/main/jniLibs/
+          cp -r tdout/java/* vazha/app/src/main/java/
+          sed -i '/tdlib.aar/d' vazha/app/build.gradle.kts
           echo "TG_API_ID=${{ secrets.TG_API_ID }}" > vazha/local.properties
           echo "TG_API_HASH=\"${{ secrets.TG_API_HASH }}\"" >> vazha/local.properties
 
